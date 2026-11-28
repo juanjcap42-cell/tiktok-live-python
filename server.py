@@ -42,8 +42,8 @@ if db:
 app = Flask(__name__)
 app.secret_key = os.environ.get('SECRET_KEY', 'top-tap-tap-secret-key-2026')
 
-# ✅ Modo threading (compatible con waitress)
-socketio = SocketIO(app, cors_allowed_origins="*", async_mode='threading')
+# ✅ Modo eventlet (compatible con WebSockets)
+socketio = SocketIO(app, cors_allowed_origins="*", async_mode='eventlet')
 
 client = None
 filtros_manager = FiltrosManager()
@@ -444,10 +444,12 @@ def get_avatar_url(user):
         return None
 
 # ============ 7. INICIO ============
+# ============ 7. INICIO ============
 if __name__ == '__main__':
     port = int(os.environ.get('PORT', 10000))
-    print('🚀 Servidor Top Tap Tap iniciado')
+    print('🚀 Servidor Top Tap Tap con Eventlet (WebSockets)')
     print(f'📡 Puerto: {port}')
     
-    from waitress import serve
-    serve(app, host='0.0.0.0', port=port)
+    import eventlet
+    import eventlet.wsgi
+    eventlet.wsgi.server(eventlet.listen(('0.0.0.0', port)), app)
