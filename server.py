@@ -4,7 +4,6 @@ from TikTokLive import TikTokLiveClient
 from TikTokLive.events import ConnectEvent, CommentEvent, LikeEvent, GiftEvent
 from filtros import FiltrosManager
 import threading
-import eventlet
 import asyncio
 import os
 import json
