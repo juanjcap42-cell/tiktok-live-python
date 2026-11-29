@@ -883,7 +883,10 @@
     <script>
         const socket = io({
     transports: ['polling'],
-    upgrade: false
+    upgrade: false,
+    reconnection: true,
+    reconnectionDelay: 1000,
+    reconnectionAttempts: 10
 });
 
         // ============ NAVEGACIÓN ============

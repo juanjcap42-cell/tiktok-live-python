@@ -44,7 +44,13 @@ app = Flask(__name__)
 app.secret_key = os.environ.get('SECRET_KEY', 'top-tap-tap-secret-key-2026')
 
 # ✅ Modo eventlet (compatible con WebSockets)
-socketio = SocketIO(app, cors_allowed_origins="*", async_mode='eventlet')
+socketio = SocketIO(app, cors_allowed_origins="*", async_mode='eventlet')socketio = SocketIO(
+    app, 
+    cors_allowed_origins="*", 
+    async_mode='eventlet',
+    ping_timeout=60,
+    ping_interval=25
+)
 
 client = None
 filtros_manager = FiltrosManager()
