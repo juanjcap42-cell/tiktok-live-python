@@ -10,7 +10,7 @@ import re
 from collections import defaultdict
 from datetime import datetime, timedelta
 
-# Firebase
+# ============ FIREBASE ============
 import firebase_admin
 from firebase_admin import credentials, firestore
 
@@ -34,47 +34,91 @@ if not firebase_admin._apps:
 
 db = firestore.client() if firebase_admin._apps else None
 
-# ============ FLASK ============
+# ============ FLASK + SOCKET.IO ============
 app = Flask(__name__)
 app.secret_key = os.environ.get('SECRET_KEY', 'top-tap-tap-2026')
 socketio = SocketIO(app, cors_allowed_origins="*", async_mode='threading')
 
-# ============ ESTADO ============
+# ============ ESTADO GLOBAL ============
 client = None
 ranking = {}
-config_voz = {'vozActivada': False, 'bloquearGroserias': True, 'bloquearEmojis': False, 'bloquearEnlaces': True, 'bloquearSpam': True}
+config_voz = {
+    'vozActivada': False,
+    'bloquearGroserias': True,
+    'bloquearEmojis': False,
+    'bloquearEnlaces': True,
+    'bloquearSpam': True
+}
 historial = defaultdict(list)
-GROSERIAS = ['puta','puto','mierda','pendejo','pendeja','idiota','estupido','imbecil','cabron','cabrona','hijo de puta','verga','culo','coño','carajo','joder','chingar','chingada','maricon','bruto','tonto','pinche','naco','wey','guey','güey']
-EMOJI_RE = re.compile("[""\U0001F1E0-\U0001F1FF\U0001F300-\U0001F5FF\U0001F600-\U0001F64F\U0001F680-\U0001F6FF\U0001F700-\U0001F77F\U0001F900-\U0001F9FF\U0001FA00-\U0001FAFF\U00002600-\U000027BF\U0000FE00-\U0000FE0F\U0000200D\U0001F3FB-\U0001F3FF""]+", flags=re.UNICODE)
 
-def get_uid(u): return getattr(u,'unique_id',None) or getattr(u,'uniqueId',None) or str(getattr(u,'id','?'))
-def get_nick(u): return getattr(u,'nickname',None) or getattr(u,'uniqueId','Usuario')
+GROSERIAS = ['puta','puto','mierda','pendejo','pendeja','idiota','estupido','imbecil',
+             'cabron','cabrona','hijo de puta','verga','culo','coño','carajo','joder',
+             'chingar','chingada','maricon','bruto','tonto','pinche','naco','wey','guey','güey']
+
+EMOJI_RE = re.compile(
+    "["
+    "\U0001F1E0-\U0001F1FF\U0001F300-\U0001F5FF\U0001F600-\U0001F64F"
+    "\U0001F680-\U0001F6FF\U0001F700-\U0001F77F\U0001F900-\U0001F9FF"
+    "\U0001FA00-\U0001FAFF\U00002600-\U000027BF\U0000FE00-\U0000FE0F"
+    "\U0000200D\U0001F3FB-\U0001F3FF"
+    "]+", flags=re.UNICODE)
+
+# ✅ LISTA BLANCA: Solo letras (con acentos), números, espacios y puntuación básica
+# Todo lo demás (asteriscos, comillas, corchetes, símbolos raros) se elimina
+TEXTO_PERMITIDO_RE = re.compile(r"[^a-zA-ZáéíóúÁÉÍÓÚñÑüÜ0-9\s.,!?¿¡:;'-]")
+
+# ============ FUNCIONES AUXILIARES ============
+def get_uid(u):
+    return getattr(u,'unique_id',None) or getattr(u,'uniqueId',None) or str(getattr(u,'id','?'))
+
+def get_nick(u):
+    return getattr(u,'nickname',None) or getattr(u,'uniqueId','Usuario')
+
 def get_avatar(u):
     try:
         if hasattr(u,'avatar_thumb') and u.avatar_thumb and hasattr(u.avatar_thumb,'url_list'):
             return u.avatar_thumb.url_list[0] if u.avatar_thumb.url_list else None
-    except: pass
+    except:
+        pass
     return None
 
 def filtrar(uid, texto):
-    if not texto.strip(): return False, "Vacío"
-    if config_voz['bloquearGroserias'] and any(g in texto.lower() for g in GROSERIAS): return False, "Grosería"
-    if config_voz['bloquearEmojis'] and EMOJI_RE.search(texto): return False, "Emoji"
-    if config_voz['bloquearEnlaces'] and re.search(r'http[s]?://\S+|www\.\S+', texto): return False, "Enlace"
+    if not texto.strip():
+        return False, "Vacío"
+    if config_voz['bloquearGroserias'] and any(g in texto.lower() for g in GROSERIAS):
+        return False, "Grosería"
+    if config_voz['bloquearEmojis'] and EMOJI_RE.search(texto):
+        return False, "Emoji"
+    if config_voz['bloquearEnlaces'] and re.search(r'http[s]?://\S+|www\.\S+', texto):
+        return False, "Enlace"
     if config_voz['bloquearSpam']:
         ahora = datetime.now()
         historial[uid] = [(m,t) for m,t in historial[uid] if (ahora-t).total_seconds() < 10]
-        if any(m == texto for m,t in historial[uid]): return False, "Spam"
+        if any(m == texto for m,t in historial[uid]):
+            return False, "Spam"
         historial[uid].append((texto, ahora))
     return True, ""
 
 def limpiar_tts(t):
+    """
+    ✅ Limpia el texto para TTS usando lista blanca.
+    Solo deja: letras, números, espacios y puntuación básica (. , ! ? ¿ ¡ : ; ' -)
+    Elimina: asteriscos, comillas, corchetes, llaves, símbolos raros, emojis, URLs, menciones
+    """
+    # 1. Quitar emojis
     t = EMOJI_RE.sub('', t)
+    # 2. Quitar URLs
     t = re.sub(r'http[s]?://\S+|www\.\S+', '', t)
+    # 3. Quitar menciones @usuario
     t = re.sub(r'@[^\s]+', '', t)
-    return re.sub(r'\s+', ' ', t).strip()
+    # 4. ✅ Quitar TODOS los símbolos que no estén en la lista blanca
+    t = TEXTO_PERMITIDO_RE.sub('', t)
+    # 5. Limpiar espacios múltiples
+    t = re.sub(r'\s+', ' ', t).strip()
+    return t
 
 def limpiar_nombre(n):
+    """Limpia el nombre del usuario para TTS (solo letras)"""
     n = EMOJI_RE.sub('', n)
     n = re.sub(r'[^a-zA-ZáéíóúÁÉÍÓÚñÑüÜ\s]', '', n).strip()
     return n if n else "Usuario"
@@ -92,22 +136,36 @@ def register():
         password = request.form.get('password','')
         confirm = request.form.get('confirmPassword','')
         if not nombre or not email or not password:
-            flash('Todos los campos son obligatorios','error'); return render_template('register.html')
+            flash('Todos los campos son obligatorios','error')
+            return render_template('register.html')
         if password != confirm:
-            flash('Las contraseñas no coinciden','error'); return render_template('register.html')
+            flash('Las contraseñas no coinciden','error')
+            return render_template('register.html')
         if len(password) < 6:
-            flash('Mínimo 6 caracteres','error'); return render_template('register.html')
+            flash('Mínimo 6 caracteres','error')
+            return render_template('register.html')
         if db is None:
-            flash('Base de datos no configurada','error'); return render_template('register.html')
+            flash('Base de datos no configurada','error')
+            return render_template('register.html')
         try:
             ref = db.collection('streamers').document(email)
             if ref.get().exists:
-                flash('Este correo ya está registrado','error'); return render_template('register.html')
-            ref.set({'nombre':nombre,'email':email,'password':password,'fecha_registro':datetime.now().strftime('%Y-%m-%d %H:%M:%S'),'tiktok_username':''})
+                flash('Este correo ya está registrado','error')
+                return render_template('register.html')
+            ref.set({
+                'nombre': nombre,
+                'email': email,
+                'password': password,
+                'fecha_registro': datetime.now().strftime('%Y-%m-%d %H:%M:%S'),
+                'tiktok_username': ''
+            })
             print(f'✅ Registrado: {nombre} ({email})')
-            flash('Cuenta creada exitosamente','success'); return redirect(url_for('login'))
+            flash('Cuenta creada exitosamente','success')
+            return redirect(url_for('login'))
         except Exception as e:
-            print(f'❌ Error registro: {e}'); flash('Error al registrar','error'); return render_template('register.html')
+            print(f'❌ Error registro: {e}')
+            flash('Error al registrar','error')
+            return render_template('register.html')
     return render_template('register.html')
 
 @app.route('/login', methods=['GET','POST'])
@@ -116,77 +174,103 @@ def login():
         email = request.form.get('email','').strip().lower()
         password = request.form.get('password','')
         if not email or not password:
-            flash('Correo y contraseña obligatorios','error'); return render_template('login.html')
+            flash('Correo y contraseña obligatorios','error')
+            return render_template('login.html')
         if db is None:
-            flash('Base de datos no configurada','error'); return render_template('login.html')
+            flash('Base de datos no configurada','error')
+            return render_template('login.html')
         try:
             doc = db.collection('streamers').document(email).get()
             if doc.exists and doc.to_dict().get('password') == password:
                 session['user_id'] = email
                 session['user_name'] = doc.to_dict().get('nombre', email)
-                print(f'✅ Login: {email}'); return redirect(url_for('dashboard'))
+                print(f'✅ Login: {email}')
+                return redirect(url_for('dashboard'))
             else:
-                flash('Credenciales incorrectas','error'); return render_template('login.html')
+                flash('Credenciales incorrectas','error')
+                return render_template('login.html')
         except Exception as e:
-            print(f'❌ Error login: {e}'); flash('Error al iniciar sesión','error'); return render_template('login.html')
+            print(f'❌ Error login: {e}')
+            flash('Error al iniciar sesión','error')
+            return render_template('login.html')
     return render_template('login.html')
 
 @app.route('/logout')
 def logout():
-    session.clear(); return redirect(url_for('home'))
+    session.clear()
+    return redirect(url_for('home'))
 
 @app.route('/dashboard')
 def dashboard():
-    if 'user_id' not in session: return redirect(url_for('login'))
+    if 'user_id' not in session:
+        return redirect(url_for('login'))
     return render_template('index.html')
 
 @app.route('/overlay')
 def overlay():
     return render_template('overlay.html')
 
-# ============ SOCKET.IO ============
+# ============ SOCKET.IO EVENTS ============
 @socketio.on('conectar')
 def handle_conectar(data):
     global client
     if 'user_id' not in session:
-        emit('log',{'msg':'❌ Debes iniciar sesión','type':'error'}); return
+        emit('log', {'msg':'❌ Debes iniciar sesión','type':'error'})
+        return
     username = data['username'].replace('@','').strip()
-    if not username: return
+    if not username:
+        return
+
     client = TikTokLiveClient(unique_id=username)
 
     @client.on(ConnectEvent)
     async def on_connect(event):
         print(f'✅ Conectado! Room ID: {event.room_id}')
-        socketio.emit('log',{'msg':f'✅ Conectado a @{username}','type':'success'})
+        socketio.emit('log', {'msg': f'✅ Conectado a @{username}', 'type': 'success'})
 
     @client.on(CommentEvent)
     async def on_comment(event):
         try:
-            uid, nick, texto = get_uid(event.user), get_nick(event.user), event.comment
+            uid = get_uid(event.user)
+            nick = get_nick(event.user)
+            texto = event.comment
             print(f'💬 {nick}: {texto}')
-            socketio.emit('chat',{'nickname':nick,'comment':texto,'avatar':get_avatar(event.user),'uniqueId':uid})
+            socketio.emit('chat', {
+                'nickname': nick,
+                'comment': texto,
+                'avatar': get_avatar(event.user),
+                'uniqueId': uid
+            })
             ok, razon = filtrar(uid, texto)
             if not ok:
-                socketio.emit('log',{'msg':f'🚫 {razon}: {nick}','type':'error'}); return
+                socketio.emit('log', {'msg': f'🚫 {razon}: {nick}', 'type': 'error'})
+                return
             if config_voz['vozActivada']:
                 limpio = limpiar_tts(texto)
                 if limpio:
-                    socketio.emit('tts',{'texto':f"{limpiar_nombre(nick)} dice: {limpio}"})
+                    socketio.emit('tts', {'texto': f"{limpiar_nombre(nick)} dice: {limpio}"})
         except Exception as e:
             print(f'❌ on_comment: {e}')
 
     @client.on(LikeEvent)
     async def on_like(event):
         try:
-            uid, nick = get_uid(event.user), get_nick(event.user)
-            likes = getattr(event,'like_count',getattr(event,'total_count',1))
+            uid = get_uid(event.user)
+            nick = get_nick(event.user)
+            likes = getattr(event,'like_count', getattr(event,'total_count',1))
             avatar = get_avatar(event.user)
             if uid not in ranking:
                 ranking[uid] = {'uniqueId':uid,'nickname':nick,'avatar':avatar,'totalLikes':0}
             ranking[uid]['totalLikes'] += likes
             ranking[uid]['nickname'] = nick
-            if avatar: ranking[uid]['avatar'] = avatar
-            socketio.emit('like',{'nickname':nick,'likes':likes,'avatar':avatar,'uniqueId':uid})
+            if avatar:
+                ranking[uid]['avatar'] = avatar
+            socketio.emit('like', {
+                'nickname': nick,
+                'likes': likes,
+                'avatar': avatar,
+                'uniqueId': uid
+            })
             top = sorted(ranking.values(), key=lambda x: x['totalLikes'], reverse=True)[:6]
             socketio.emit('ranking', top)
         except Exception as e:
@@ -196,7 +280,10 @@ def handle_conectar(data):
     async def on_gift(event):
         try:
             nick = get_nick(event.user)
-            socketio.emit('log',{'msg':f'🎁 {nick} envió {event.gift.name} ({event.gift.diamond_count} 💎)','type':'success'})
+            socketio.emit('log', {
+                'msg': f'🎁 {nick} envió {event.gift.name} ({event.gift.diamond_count} 💎)',
+                'type': 'success'
+            })
         except Exception as e:
             print(f'❌ on_gift: {e}')
 
@@ -212,24 +299,30 @@ def handle_conectar(data):
             loop.close()
 
     threading.Thread(target=run_tiktok, daemon=True).start()
-    socketio.emit('log',{'msg':f'⏳ Conectando a @{username}...','type':'info'})
+    socketio.emit('log', {'msg': f'⏳ Conectando a @{username}...', 'type': 'info'})
 
 @socketio.on('desconectar')
 def handle_desconectar():
     global client
     if client:
-        try: client.stop()
-        except: pass
+        try:
+            client.stop()
+        except:
+            pass
         client = None
-    socketio.emit('log',{'msg':'📴 Desconectado','type':'info'})
+    socketio.emit('log', {'msg':'📴 Desconectado','type':'info'})
 
 @socketio.on('config-voz')
 def handle_config(config):
     global config_voz
     for k in config_voz:
-        if k in config: config_voz[k] = config[k]
+        if k in config:
+            config_voz[k] = config[k]
     estado = "ACTIVADO" if config_voz['vozActivada'] else "DESACTIVADO"
-    socketio.emit('log',{'msg':f'🔊 Chat de voz {estado}','type':'success' if config_voz['vozActivada'] else 'info'})
+    socketio.emit('log', {
+        'msg': f'🔊 Chat de voz {estado}',
+        'type': 'success' if config_voz['vozActivada'] else 'info'
+    })
 
 # ============ INICIO ============
 if __name__ == '__main__':
