@@ -2,5 +2,5 @@ TikTokLive
 Flask
 Flask-SocketIO
 python-socketio
-eventlet
+waitress
 firebase-admin

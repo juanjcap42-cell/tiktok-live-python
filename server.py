@@ -45,9 +45,9 @@ app.secret_key = os.environ.get('SECRET_KEY', 'top-tap-tap-secret-key-2026')
 
 # ✅ Modo eventlet (compatible con WebSockets)
 socketio = SocketIO(
-    app, 
-    cors_allowed_origins="*", 
-    async_mode='eventlet',
+    app,
+    cors_allowed_origins="*",
+    async_mode='threading',
     ping_timeout=60,
     ping_interval=25
 )
@@ -370,7 +370,7 @@ def handle_conectar(data):
         except Exception as e:
             print(f'❌ Error on_gift: {e}')
     
-     # ✅ Iniciar TikTokLive en thread nativo (compatible con eventlet + asyncio)
+        # ✅ Iniciar TikTokLive en thread nativo
     def run_tiktok():
         try:
             print(f'🚀 Iniciando bucle de TikTokLive para @{username}...')
@@ -456,9 +456,8 @@ def get_avatar_url(user):
 # ============ 7. INICIO ============
 if __name__ == '__main__':
     port = int(os.environ.get('PORT', 10000))
-    print('🚀 Servidor Top Tap Tap con Eventlet (WebSockets)')
+    print('🚀 Servidor Top Tap Tap con Waitress')
     print(f'📡 Puerto: {port}')
     
-    import eventlet
-    import eventlet.wsgi
-    eventlet.wsgi.server(eventlet.listen(('0.0.0.0', port)), app)
+    from waitress import serve
+    serve(app, host='0.0.0.0', port=port)
