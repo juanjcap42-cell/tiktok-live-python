@@ -374,7 +374,7 @@ def handle_conectar(data):
         except Exception as e:
             print(f'❌ Error en bucle de TikTokLive: {e}')
     
-     eventlet.spawn(run_tiktok)
+    eventlet.spawn(run_tiktok)
     
     socketio.emit('log', {'msg': f'⏳ Conectando a @{username}...', 'type': 'info'})
 
