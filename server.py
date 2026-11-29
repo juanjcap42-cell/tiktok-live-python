@@ -364,7 +364,7 @@ def handle_conectar(data):
         except Exception as e:
             print(f'❌ Error on_gift: {e}')
     
-    # ✅ Iniciar TikTokLive en thread separado
+     # ✅ Iniciar TikTokLive en thread nativo (compatible con eventlet + asyncio)
     def run_tiktok():
         try:
             print(f'🚀 Iniciando bucle de TikTokLive para @{username}...')
@@ -373,8 +373,11 @@ def handle_conectar(data):
             loop.run_until_complete(client.run())
         except Exception as e:
             print(f'❌ Error en bucle de TikTokLive: {e}')
+        finally:
+            loop.close()
     
-    eventlet.spawn(run_tiktok)
+    thread = threading.Thread(target=run_tiktok, daemon=True)
+    thread.start()
     
     socketio.emit('log', {'msg': f'⏳ Conectando a @{username}...', 'type': 'info'})
 
