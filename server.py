@@ -50,6 +50,7 @@ config_voz = {
     'bloquearSpam': True
 }
 historial = defaultdict(list)
+usuario_actual = None  # ✅ Para saber a quién estamos conectados
 
 GROSERIAS = ['puta','puto','mierda','pendejo','pendeja','idiota','estupido','imbecil',
              'cabron','cabrona','hijo de puta','verga','culo','coño','carajo','joder',
@@ -63,8 +64,6 @@ EMOJI_RE = re.compile(
     "\U0000200D\U0001F3FB-\U0001F3FF"
     "]+", flags=re.UNICODE)
 
-# ✅ LISTA BLANCA: Solo letras (con acentos), números, espacios y puntuación básica
-# Todo lo demás (asteriscos, comillas, corchetes, símbolos raros) se elimina
 TEXTO_PERMITIDO_RE = re.compile(r"[^a-zA-ZáéíóúÁÉÍÓÚñÑüÜ0-9\s.,!?¿¡:;'-]")
 
 # ============ FUNCIONES AUXILIARES ============
@@ -100,28 +99,24 @@ def filtrar(uid, texto):
     return True, ""
 
 def limpiar_tts(t):
-    """
-    ✅ Limpia el texto para TTS usando lista blanca.
-    Solo deja: letras, números, espacios y puntuación básica (. , ! ? ¿ ¡ : ; ' -)
-    Elimina: asteriscos, comillas, corchetes, llaves, símbolos raros, emojis, URLs, menciones
-    """
-    # 1. Quitar emojis
     t = EMOJI_RE.sub('', t)
-    # 2. Quitar URLs
     t = re.sub(r'http[s]?://\S+|www\.\S+', '', t)
-    # 3. Quitar menciones @usuario
     t = re.sub(r'@[^\s]+', '', t)
-    # 4. ✅ Quitar TODOS los símbolos que no estén en la lista blanca
     t = TEXTO_PERMITIDO_RE.sub('', t)
-    # 5. Limpiar espacios múltiples
-    t = re.sub(r'\s+', ' ', t).strip()
-    return t
+    return re.sub(r'\s+', ' ', t).strip()
 
 def limpiar_nombre(n):
-    """Limpia el nombre del usuario para TTS (solo letras)"""
     n = EMOJI_RE.sub('', n)
     n = re.sub(r'[^a-zA-ZáéíóúÁÉÍÓÚñÑüÜ\s]', '', n).strip()
     return n if n else "Usuario"
+
+# ============ FUNCIÓN PARA LIMPIAR DATOS ============
+def limpiar_datos():
+    """Limpia todos los datos del streamer anterior"""
+    global ranking, historial
+    ranking.clear()
+    historial.clear()
+    print("🧹 Datos limpiados para nuevo streamer")
 
 # ============ RUTAS PÚBLICAS ============
 @app.route('/')
@@ -213,13 +208,33 @@ def overlay():
 # ============ SOCKET.IO EVENTS ============
 @socketio.on('conectar')
 def handle_conectar(data):
-    global client
+    global client, usuario_actual
     if 'user_id' not in session:
         emit('log', {'msg':'❌ Debes iniciar sesión','type':'error'})
         return
+    
     username = data['username'].replace('@','').strip()
     if not username:
         return
+
+    # ✅ Si ya hay un cliente conectado, detenerlo primero
+    if client is not None:
+        try:
+            client.stop()
+        except:
+            pass
+        client = None
+        # Esperar un momento para que se libere
+        import time
+        time.sleep(1)
+
+    # ✅ Limpiar datos del streamer anterior
+    limpiar_datos()
+    usuario_actual = username
+    
+    print(f'🔄 Conectando a @{username}...')
+    socketio.emit('log', {'msg': f'🔄 Conectando a @{username}...', 'type': 'info'})
+    socketio.emit('log', {'msg': f'🧹 Datos del streamer anterior limpiados', 'type': 'info'})
 
     client = TikTokLiveClient(unique_id=username)
 
@@ -227,6 +242,8 @@ def handle_conectar(data):
     async def on_connect(event):
         print(f'✅ Conectado! Room ID: {event.room_id}')
         socketio.emit('log', {'msg': f'✅ Conectado a @{username}', 'type': 'success'})
+        # Enviar ranking vacío al principio
+        socketio.emit('ranking', [])
 
     @client.on(CommentEvent)
     async def on_comment(event):
@@ -296,21 +313,27 @@ def handle_conectar(data):
         except Exception as e:
             print(f'❌ Error TikTokLive: {e}')
         finally:
-            loop.close()
+            try:
+                loop.close()
+            except:
+                pass
 
     threading.Thread(target=run_tiktok, daemon=True).start()
-    socketio.emit('log', {'msg': f'⏳ Conectando a @{username}...', 'type': 'info'})
 
 @socketio.on('desconectar')
 def handle_desconectar():
-    global client
+    global client, usuario_actual
     if client:
         try:
             client.stop()
         except:
             pass
         client = None
-    socketio.emit('log', {'msg':'📴 Desconectado','type':'info'})
+    usuario_actual = None
+    # ✅ Limpiar datos al desconectar
+    limpiar_datos()
+    socketio.emit('ranking', [])
+    socketio.emit('log', {'msg':'📴 Desconectado y datos limpiados','type':'info'})
 
 @socketio.on('config-voz')
 def handle_config(config):
