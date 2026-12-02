@@ -7,6 +7,7 @@ import asyncio
 import os
 import json
 import re
+import time
 from collections import defaultdict
 from datetime import datetime, timedelta
 
@@ -41,6 +42,7 @@ socketio = SocketIO(app, cors_allowed_origins="*", async_mode='threading')
 
 # ============ ESTADO GLOBAL ============
 client = None
+client_thread = None
 ranking = {}
 config_voz = {
     'vozActivada': False,
@@ -50,7 +52,8 @@ config_voz = {
     'bloquearSpam': True
 }
 historial = defaultdict(list)
-usuario_actual = None  # ✅ Para saber a quién estamos conectados
+usuario_actual = None
+debe_detenerse = False  # ✅ Flag para forzar detención
 
 GROSERIAS = ['puta','puto','mierda','pendejo','pendeja','idiota','estupido','imbecil',
              'cabron','cabrona','hijo de puta','verga','culo','coño','carajo','joder',
@@ -110,13 +113,35 @@ def limpiar_nombre(n):
     n = re.sub(r'[^a-zA-ZáéíóúÁÉÍÓÚñÑüÜ\s]', '', n).strip()
     return n if n else "Usuario"
 
-# ============ FUNCIÓN PARA LIMPIAR DATOS ============
 def limpiar_datos():
-    """Limpia todos los datos del streamer anterior"""
     global ranking, historial
     ranking.clear()
     historial.clear()
-    print("🧹 Datos limpiados para nuevo streamer")
+    print("🧹 Datos limpiados")
+
+def detener_cliente_anterior():
+    """Detiene el cliente anterior de forma forzada"""
+    global client, client_thread, debe_detenerse
+    
+    if client is not None:
+        print("🛑 Deteniendo cliente anterior...")
+        debe_detenerse = True
+        
+        try:
+            client.stop()
+        except Exception as e:
+            print(f"⚠️ Error al detener cliente: {e}")
+        
+        # Esperar a que el thread termine
+        if client_thread and client_thread.is_alive():
+            client_thread.join(timeout=3)
+            if client_thread.is_alive():
+                print("⚠️ Thread no terminó, forzando...")
+        
+        client = None
+        client_thread = None
+        debe_detenerse = False
+        print("✅ Cliente anterior detenido")
 
 # ============ RUTAS PÚBLICAS ============
 @app.route('/')
@@ -208,7 +233,8 @@ def overlay():
 # ============ SOCKET.IO EVENTS ============
 @socketio.on('conectar')
 def handle_conectar(data):
-    global client, usuario_actual
+    global client, client_thread, usuario_actual
+    
     if 'user_id' not in session:
         emit('log', {'msg':'❌ Debes iniciar sesión','type':'error'})
         return
@@ -217,36 +243,35 @@ def handle_conectar(data):
     if not username:
         return
 
-    # ✅ Si ya hay un cliente conectado, detenerlo primero
+    # ✅ Detener cliente anterior si existe
     if client is not None:
-        try:
-            client.stop()
-        except:
-            pass
-        client = None
-        # Esperar un momento para que se libere
-        import time
-        time.sleep(1)
+        socketio.emit('log', {'msg': f'🛑 Deteniendo conexión anterior...', 'type': 'info'})
+        detener_cliente_anterior()
+        time.sleep(1)  # Esperar para que se libere
 
-    # ✅ Limpiar datos del streamer anterior
+    # ✅ Limpiar datos
     limpiar_datos()
     usuario_actual = username
     
     print(f'🔄 Conectando a @{username}...')
     socketio.emit('log', {'msg': f'🔄 Conectando a @{username}...', 'type': 'info'})
-    socketio.emit('log', {'msg': f'🧹 Datos del streamer anterior limpiados', 'type': 'info'})
+    socketio.emit('log', {'msg': f'🧹 Datos anteriores limpiados', 'type': 'info'})
+    socketio.emit('ranking', [])  # Limpiar overlay
 
     client = TikTokLiveClient(unique_id=username)
 
     @client.on(ConnectEvent)
     async def on_connect(event):
+        if debe_detenerse:
+            return
         print(f'✅ Conectado! Room ID: {event.room_id}')
         socketio.emit('log', {'msg': f'✅ Conectado a @{username}', 'type': 'success'})
-        # Enviar ranking vacío al principio
         socketio.emit('ranking', [])
 
     @client.on(CommentEvent)
     async def on_comment(event):
+        if debe_detenerse:
+            return
         try:
             uid = get_uid(event.user)
             nick = get_nick(event.user)
@@ -271,6 +296,8 @@ def handle_conectar(data):
 
     @client.on(LikeEvent)
     async def on_like(event):
+        if debe_detenerse:
+            return
         try:
             uid = get_uid(event.user)
             nick = get_nick(event.user)
@@ -295,6 +322,8 @@ def handle_conectar(data):
 
     @client.on(GiftEvent)
     async def on_gift(event):
+        if debe_detenerse:
+            return
         try:
             nick = get_nick(event.user)
             socketio.emit('log', {
@@ -305,6 +334,7 @@ def handle_conectar(data):
             print(f'❌ on_gift: {e}')
 
     def run_tiktok():
+        global client_thread
         try:
             print(f'🚀 Iniciando TikTokLive @{username}...')
             loop = asyncio.new_event_loop()
@@ -317,20 +347,18 @@ def handle_conectar(data):
                 loop.close()
             except:
                 pass
+            client_thread = None
 
-    threading.Thread(target=run_tiktok, daemon=True).start()
+    client_thread = threading.Thread(target=run_tiktok, daemon=True)
+    client_thread.start()
 
 @socketio.on('desconectar')
 def handle_desconectar():
-    global client, usuario_actual
-    if client:
-        try:
-            client.stop()
-        except:
-            pass
-        client = None
+    global client, client_thread, usuario_actual
+    
+    socketio.emit('log', {'msg': '🛑 Deteniendo conexión...', 'type': 'info'})
+    detener_cliente_anterior()
     usuario_actual = None
-    # ✅ Limpiar datos al desconectar
     limpiar_datos()
     socketio.emit('ranking', [])
     socketio.emit('log', {'msg':'📴 Desconectado y datos limpiados','type':'info'})
