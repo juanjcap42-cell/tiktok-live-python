@@ -9,7 +9,7 @@ import json
 import re
 import time
 from collections import defaultdict
-from datetime import datetime, timedelta
+from datetime import datetime
 
 # ============ FIREBASE ============
 import firebase_admin
@@ -52,8 +52,7 @@ config_voz = {
     'bloquearSpam': True
 }
 historial = defaultdict(list)
-usuario_actual = None
-debe_detenerse = False  # ✅ Flag para forzar detención
+usuario_actual = None  # ✅ Username al que estamos conectados actualmente
 
 GROSERIAS = ['puta','puto','mierda','pendejo','pendeja','idiota','estupido','imbecil',
              'cabron','cabrona','hijo de puta','verga','culo','coño','carajo','joder',
@@ -119,29 +118,79 @@ def limpiar_datos():
     historial.clear()
     print("🧹 Datos limpiados")
 
-def detener_cliente_anterior():
-    """Detiene el cliente anterior de forma forzada"""
-    global client, client_thread, debe_detenerse
-    
-    if client is not None:
-        print("🛑 Deteniendo cliente anterior...")
-        debe_detenerse = True
-        
-        try:
-            client.stop()
-        except Exception as e:
-            print(f"⚠️ Error al detener cliente: {e}")
-        
-        # Esperar a que el thread termine
-        if client_thread and client_thread.is_alive():
-            client_thread.join(timeout=3)
-            if client_thread.is_alive():
-                print("⚠️ Thread no terminó, forzando...")
-        
-        client = None
-        client_thread = None
-        debe_detenerse = False
-        print("✅ Cliente anterior detenido")
+# ============ CALLBACKS GLOBALES (se crean UNA SOLA VEZ) ============
+# Estos callbacks usan 'usuario_actual' para saber si deben procesar el evento
+
+async def on_connect(event):
+    """Callback de conexión - se ejecuta solo si es el usuario actual"""
+    print(f'✅ Conectado! Room ID: {event.room_id}')
+    socketio.emit('log', {'msg': f'✅ Conectado a @{usuario_actual}', 'type': 'success'})
+    socketio.emit('ranking', [])
+
+async def on_comment(event):
+    """Callback de comentarios - solo procesa si es el usuario actual"""
+    if usuario_actual is None:
+        return  # ✅ No hay usuario activo, ignorar
+    try:
+        uid = get_uid(event.user)
+        nick = get_nick(event.user)
+        texto = event.comment
+        print(f'💬 {nick}: {texto}')
+        socketio.emit('chat', {
+            'nickname': nick,
+            'comment': texto,
+            'avatar': get_avatar(event.user),
+            'uniqueId': uid
+        })
+        ok, razon = filtrar(uid, texto)
+        if not ok:
+            socketio.emit('log', {'msg': f'🚫 {razon}: {nick}', 'type': 'error'})
+            return
+        if config_voz['vozActivada']:
+            limpio = limpiar_tts(texto)
+            if limpio:
+                socketio.emit('tts', {'texto': f"{limpiar_nombre(nick)} dice: {limpio}"})
+    except Exception as e:
+        print(f'❌ on_comment: {e}')
+
+async def on_like(event):
+    """Callback de likes - solo procesa si es el usuario actual"""
+    if usuario_actual is None:
+        return
+    try:
+        uid = get_uid(event.user)
+        nick = get_nick(event.user)
+        likes = getattr(event,'like_count', getattr(event,'total_count',1))
+        avatar = get_avatar(event.user)
+        if uid not in ranking:
+            ranking[uid] = {'uniqueId':uid,'nickname':nick,'avatar':avatar,'totalLikes':0}
+        ranking[uid]['totalLikes'] += likes
+        ranking[uid]['nickname'] = nick
+        if avatar:
+            ranking[uid]['avatar'] = avatar
+        socketio.emit('like', {
+            'nickname': nick,
+            'likes': likes,
+            'avatar': avatar,
+            'uniqueId': uid
+        })
+        top = sorted(ranking.values(), key=lambda x: x['totalLikes'], reverse=True)[:6]
+        socketio.emit('ranking', top)
+    except Exception as e:
+        print(f'❌ on_like: {e}')
+
+async def on_gift(event):
+    """Callback de regalos - solo procesa si es el usuario actual"""
+    if usuario_actual is None:
+        return
+    try:
+        nick = get_nick(event.user)
+        socketio.emit('log', {
+            'msg': f'🎁 {nick} envió {event.gift.name} ({event.gift.diamond_count} 💎)',
+            'type': 'success'
+        })
+    except Exception as e:
+        print(f'❌ on_gift: {e}')
 
 # ============ RUTAS PÚBLICAS ============
 @app.route('/')
@@ -243,13 +292,24 @@ def handle_conectar(data):
     if not username:
         return
 
-    # ✅ Detener cliente anterior si existe
+    # ✅ Si ya hay un cliente, detenerlo PRIMERO
     if client is not None:
+        print(f'🛑 Deteniendo cliente anterior (@{usuario_actual})...')
         socketio.emit('log', {'msg': f'🛑 Deteniendo conexión anterior...', 'type': 'info'})
-        detener_cliente_anterior()
-        time.sleep(1)  # Esperar para que se libere
+        try:
+            client.stop()
+        except Exception as e:
+            print(f'⚠️ Error al detener: {e}')
+        
+        # Esperar a que el thread termine
+        if client_thread and client_thread.is_alive():
+            client_thread.join(timeout=5)
+        
+        client = None
+        client_thread = None
+        time.sleep(1)  # Dar tiempo para liberar recursos
 
-    # ✅ Limpiar datos
+    # ✅ Limpiar datos del streamer anterior
     limpiar_datos()
     usuario_actual = username
     
@@ -258,80 +318,14 @@ def handle_conectar(data):
     socketio.emit('log', {'msg': f'🧹 Datos anteriores limpiados', 'type': 'info'})
     socketio.emit('ranking', [])  # Limpiar overlay
 
+    # ✅ Crear NUEVO cliente (los callbacks globales ya están registrados)
     client = TikTokLiveClient(unique_id=username)
-
-    @client.on(ConnectEvent)
-    async def on_connect(event):
-        if debe_detenerse:
-            return
-        print(f'✅ Conectado! Room ID: {event.room_id}')
-        socketio.emit('log', {'msg': f'✅ Conectado a @{username}', 'type': 'success'})
-        socketio.emit('ranking', [])
-
-    @client.on(CommentEvent)
-    async def on_comment(event):
-        if debe_detenerse:
-            return
-        try:
-            uid = get_uid(event.user)
-            nick = get_nick(event.user)
-            texto = event.comment
-            print(f'💬 {nick}: {texto}')
-            socketio.emit('chat', {
-                'nickname': nick,
-                'comment': texto,
-                'avatar': get_avatar(event.user),
-                'uniqueId': uid
-            })
-            ok, razon = filtrar(uid, texto)
-            if not ok:
-                socketio.emit('log', {'msg': f'🚫 {razon}: {nick}', 'type': 'error'})
-                return
-            if config_voz['vozActivada']:
-                limpio = limpiar_tts(texto)
-                if limpio:
-                    socketio.emit('tts', {'texto': f"{limpiar_nombre(nick)} dice: {limpio}"})
-        except Exception as e:
-            print(f'❌ on_comment: {e}')
-
-    @client.on(LikeEvent)
-    async def on_like(event):
-        if debe_detenerse:
-            return
-        try:
-            uid = get_uid(event.user)
-            nick = get_nick(event.user)
-            likes = getattr(event,'like_count', getattr(event,'total_count',1))
-            avatar = get_avatar(event.user)
-            if uid not in ranking:
-                ranking[uid] = {'uniqueId':uid,'nickname':nick,'avatar':avatar,'totalLikes':0}
-            ranking[uid]['totalLikes'] += likes
-            ranking[uid]['nickname'] = nick
-            if avatar:
-                ranking[uid]['avatar'] = avatar
-            socketio.emit('like', {
-                'nickname': nick,
-                'likes': likes,
-                'avatar': avatar,
-                'uniqueId': uid
-            })
-            top = sorted(ranking.values(), key=lambda x: x['totalLikes'], reverse=True)[:6]
-            socketio.emit('ranking', top)
-        except Exception as e:
-            print(f'❌ on_like: {e}')
-
-    @client.on(GiftEvent)
-    async def on_gift(event):
-        if debe_detenerse:
-            return
-        try:
-            nick = get_nick(event.user)
-            socketio.emit('log', {
-                'msg': f'🎁 {nick} envió {event.gift.name} ({event.gift.diamond_count} 💎)',
-                'type': 'success'
-            })
-        except Exception as e:
-            print(f'❌ on_gift: {e}')
+    
+    # ✅ Registrar callbacks globales UNA SOLA VEZ en este cliente
+    client.add_listener(ConnectEvent, on_connect)
+    client.add_listener(CommentEvent, on_comment)
+    client.add_listener(LikeEvent, on_like)
+    client.add_listener(GiftEvent, on_gift)
 
     def run_tiktok():
         global client_thread
@@ -356,8 +350,20 @@ def handle_conectar(data):
 def handle_desconectar():
     global client, client_thread, usuario_actual
     
-    socketio.emit('log', {'msg': '🛑 Deteniendo conexión...', 'type': 'info'})
-    detener_cliente_anterior()
+    print('🛑 Desconectando...')
+    socketio.emit('log', {'msg': '🛑 Desconectando...', 'type': 'info'})
+    
+    if client is not None:
+        try:
+            client.stop()
+        except:
+            pass
+        
+        if client_thread and client_thread.is_alive():
+            client_thread.join(timeout=5)
+    
+    client = None
+    client_thread = None
     usuario_actual = None
     limpiar_datos()
     socketio.emit('ranking', [])
