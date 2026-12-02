@@ -8,6 +8,7 @@ import os
 import json
 import re
 import time
+import uuid
 from collections import defaultdict
 from datetime import datetime
 
@@ -52,7 +53,8 @@ config_voz = {
     'bloquearSpam': True
 }
 historial = defaultdict(list)
-usuario_actual = None  # ✅ Username al que estamos conectados actualmente
+usuario_actual = None
+session_id = None  # ✅ Identificador único de la sesión actual
 
 GROSERIAS = ['puta','puto','mierda','pendejo','pendeja','idiota','estupido','imbecil',
              'cabron','cabrona','hijo de puta','verga','culo','coño','carajo','joder',
@@ -118,79 +120,81 @@ def limpiar_datos():
     historial.clear()
     print("🧹 Datos limpiados")
 
-# ============ CALLBACKS GLOBALES (se crean UNA SOLA VEZ) ============
-# Estos callbacks usan 'usuario_actual' para saber si deben procesar el evento
-
-async def on_connect(event):
-    """Callback de conexión - se ejecuta solo si es el usuario actual"""
-    print(f'✅ Conectado! Room ID: {event.room_id}')
-    socketio.emit('log', {'msg': f'✅ Conectado a @{usuario_actual}', 'type': 'success'})
-    socketio.emit('ranking', [])
-
-async def on_comment(event):
-    """Callback de comentarios - solo procesa si es el usuario actual"""
-    if usuario_actual is None:
-        return  # ✅ No hay usuario activo, ignorar
-    try:
-        uid = get_uid(event.user)
-        nick = get_nick(event.user)
-        texto = event.comment
-        print(f'💬 {nick}: {texto}')
-        socketio.emit('chat', {
-            'nickname': nick,
-            'comment': texto,
-            'avatar': get_avatar(event.user),
-            'uniqueId': uid
-        })
-        ok, razon = filtrar(uid, texto)
-        if not ok:
-            socketio.emit('log', {'msg': f'🚫 {razon}: {nick}', 'type': 'error'})
+# ============ CALLBACKS CON SESSION_ID ============
+def crear_callbacks(sid):
+    """Crea callbacks que solo procesan eventos si el session_id coincide"""
+    
+    async def on_connect(event):
+        if session_id != sid:
+            print(f'⚠️ Callback antiguo ignorado (connect)')
             return
-        if config_voz['vozActivada']:
-            limpio = limpiar_tts(texto)
-            if limpio:
-                socketio.emit('tts', {'texto': f"{limpiar_nombre(nick)} dice: {limpio}"})
-    except Exception as e:
-        print(f'❌ on_comment: {e}')
+        print(f'✅ Conectado! Room ID: {event.room_id}')
+        socketio.emit('log', {'msg': f'✅ Conectado a @{usuario_actual}', 'type': 'success'})
+        socketio.emit('ranking', [])
 
-async def on_like(event):
-    """Callback de likes - solo procesa si es el usuario actual"""
-    if usuario_actual is None:
-        return
-    try:
-        uid = get_uid(event.user)
-        nick = get_nick(event.user)
-        likes = getattr(event,'like_count', getattr(event,'total_count',1))
-        avatar = get_avatar(event.user)
-        if uid not in ranking:
-            ranking[uid] = {'uniqueId':uid,'nickname':nick,'avatar':avatar,'totalLikes':0}
-        ranking[uid]['totalLikes'] += likes
-        ranking[uid]['nickname'] = nick
-        if avatar:
-            ranking[uid]['avatar'] = avatar
-        socketio.emit('like', {
-            'nickname': nick,
-            'likes': likes,
-            'avatar': avatar,
-            'uniqueId': uid
-        })
-        top = sorted(ranking.values(), key=lambda x: x['totalLikes'], reverse=True)[:6]
-        socketio.emit('ranking', top)
-    except Exception as e:
-        print(f'❌ on_like: {e}')
+    async def on_comment(event):
+        if session_id != sid:
+            return  # ✅ Ignorar eventos de sesiones antiguas
+        try:
+            uid = get_uid(event.user)
+            nick = get_nick(event.user)
+            texto = event.comment
+            print(f'💬 {nick}: {texto}')
+            socketio.emit('chat', {
+                'nickname': nick,
+                'comment': texto,
+                'avatar': get_avatar(event.user),
+                'uniqueId': uid
+            })
+            ok, razon = filtrar(uid, texto)
+            if not ok:
+                socketio.emit('log', {'msg': f'🚫 {razon}: {nick}', 'type': 'error'})
+                return
+            if config_voz['vozActivada']:
+                limpio = limpiar_tts(texto)
+                if limpio:
+                    socketio.emit('tts', {'texto': f"{limpiar_nombre(nick)} dice: {limpio}"})
+        except Exception as e:
+            print(f'❌ on_comment: {e}')
 
-async def on_gift(event):
-    """Callback de regalos - solo procesa si es el usuario actual"""
-    if usuario_actual is None:
-        return
-    try:
-        nick = get_nick(event.user)
-        socketio.emit('log', {
-            'msg': f'🎁 {nick} envió {event.gift.name} ({event.gift.diamond_count} 💎)',
-            'type': 'success'
-        })
-    except Exception as e:
-        print(f'❌ on_gift: {e}')
+    async def on_like(event):
+        if session_id != sid:
+            return
+        try:
+            uid = get_uid(event.user)
+            nick = get_nick(event.user)
+            likes = getattr(event,'like_count', getattr(event,'total_count',1))
+            avatar = get_avatar(event.user)
+            if uid not in ranking:
+                ranking[uid] = {'uniqueId':uid,'nickname':nick,'avatar':avatar,'totalLikes':0}
+            ranking[uid]['totalLikes'] += likes
+            ranking[uid]['nickname'] = nick
+            if avatar:
+                ranking[uid]['avatar'] = avatar
+            socketio.emit('like', {
+                'nickname': nick,
+                'likes': likes,
+                'avatar': avatar,
+                'uniqueId': uid
+            })
+            top = sorted(ranking.values(), key=lambda x: x['totalLikes'], reverse=True)[:6]
+            socketio.emit('ranking', top)
+        except Exception as e:
+            print(f'❌ on_like: {e}')
+
+    async def on_gift(event):
+        if session_id != sid:
+            return
+        try:
+            nick = get_nick(event.user)
+            socketio.emit('log', {
+                'msg': f'🎁 {nick} envió {event.gift.name} ({event.gift.diamond_count} 💎)',
+                'type': 'success'
+            })
+        except Exception as e:
+            print(f'❌ on_gift: {e}')
+
+    return on_connect, on_comment, on_like, on_gift
 
 # ============ RUTAS PÚBLICAS ============
 @app.route('/')
@@ -282,7 +286,7 @@ def overlay():
 # ============ SOCKET.IO EVENTS ============
 @socketio.on('conectar')
 def handle_conectar(data):
-    global client, client_thread, usuario_actual
+    global client, client_thread, usuario_actual, session_id
     
     if 'user_id' not in session:
         emit('log', {'msg':'❌ Debes iniciar sesión','type':'error'})
@@ -292,7 +296,10 @@ def handle_conectar(data):
     if not username:
         return
 
-    # ✅ Si ya hay un cliente, detenerlo PRIMERO
+    # ✅ Generar nuevo session_id
+    nuevo_session_id = str(uuid.uuid4())
+    
+    # ✅ Si ya hay un cliente, detenerlo
     if client is not None:
         print(f'🛑 Deteniendo cliente anterior (@{usuario_actual})...')
         socketio.emit('log', {'msg': f'🛑 Deteniendo conexión anterior...', 'type': 'info'})
@@ -301,27 +308,30 @@ def handle_conectar(data):
         except Exception as e:
             print(f'⚠️ Error al detener: {e}')
         
-        # Esperar a que el thread termine
         if client_thread and client_thread.is_alive():
             client_thread.join(timeout=5)
         
         client = None
         client_thread = None
-        time.sleep(1)  # Dar tiempo para liberar recursos
+        time.sleep(2)  # Dar tiempo para liberar recursos
 
-    # ✅ Limpiar datos del streamer anterior
+    # ✅ Limpiar datos y actualizar session_id
     limpiar_datos()
     usuario_actual = username
+    session_id = nuevo_session_id  # ✅ Actualizar session_id
     
-    print(f'🔄 Conectando a @{username}...')
+    print(f'🔄 Conectando a @{username} (session: {session_id[:8]}...)')
     socketio.emit('log', {'msg': f'🔄 Conectando a @{username}...', 'type': 'info'})
     socketio.emit('log', {'msg': f'🧹 Datos anteriores limpiados', 'type': 'info'})
-    socketio.emit('ranking', [])  # Limpiar overlay
+    socketio.emit('ranking', [])
 
-    # ✅ Crear NUEVO cliente (los callbacks globales ya están registrados)
+    # ✅ Crear nuevo cliente
     client = TikTokLiveClient(unique_id=username)
     
-    # ✅ Registrar callbacks globales UNA SOLA VEZ en este cliente
+    # ✅ Crear callbacks con el session_id actual
+    on_connect, on_comment, on_like, on_gift = crear_callbacks(nuevo_session_id)
+    
+    # ✅ Registrar callbacks
     client.add_listener(ConnectEvent, on_connect)
     client.add_listener(CommentEvent, on_comment)
     client.add_listener(LikeEvent, on_like)
@@ -348,7 +358,7 @@ def handle_conectar(data):
 
 @socketio.on('desconectar')
 def handle_desconectar():
-    global client, client_thread, usuario_actual
+    global client, client_thread, usuario_actual, session_id
     
     print('🛑 Desconectando...')
     socketio.emit('log', {'msg': '🛑 Desconectando...', 'type': 'info'})
@@ -365,6 +375,7 @@ def handle_desconectar():
     client = None
     client_thread = None
     usuario_actual = None
+    session_id = None  # ✅ Limpiar session_id
     limpiar_datos()
     socketio.emit('ranking', [])
     socketio.emit('log', {'msg':'📴 Desconectado y datos limpiados','type':'info'})
