@@ -260,7 +260,55 @@
             margin-top: 8px;
         }
 
-        /* Controles */
+        /* ✅ Botones de toggle - FUERA del contenedor, a la derecha */
+        #controls-toggles {
+            position: fixed;
+            top: 50%;
+            right: 30px;
+            transform: translateY(-50%);
+            background: rgba(0, 0, 0, 0.9);
+            border: 3px solid #FFD700;
+            border-radius: 15px;
+            padding: 15px 20px;
+            z-index: 1000;
+            display: flex;
+            flex-direction: column;
+            gap: 15px;
+        }
+
+        .toggle-btn {
+            display: flex;
+            align-items: center;
+            gap: 10px;
+            padding: 12px 20px;
+            background: rgba(255, 255, 255, 0.1);
+            border: 2px solid #666;
+            border-radius: 10px;
+            cursor: pointer;
+            transition: all 0.3s;
+            user-select: none;
+            font-size: 16px;
+            font-weight: bold;
+            color: #fff;
+            min-width: 160px;
+            justify-content: center;
+        }
+
+        .toggle-btn:hover {
+            background: rgba(255, 255, 255, 0.2);
+        }
+
+        .toggle-btn.active {
+            background: rgba(0, 255, 136, 0.2);
+            border-color: #00ff88;
+            color: #00ff88;
+        }
+
+        .toggle-btn .icon {
+            font-size: 22px;
+        }
+
+        /* Controles izquierdo: Tamaño de pelotitas */
         #controls-left {
             position: fixed;
             bottom: 30px;
@@ -294,6 +342,7 @@
             color: #FFD700;
         }
 
+        /* Controles derecho: Ancho y alto del contenedor */
         #controls-right {
             position: fixed;
             bottom: 30px;
@@ -332,55 +381,6 @@
             color: #FFD700;
         }
 
-        /* ✅ NUEVO: Panel de controles central (toggles) */
-        #controls-center {
-            position: fixed;
-            bottom: 30px;
-            left: 50%;
-            transform: translateX(-50%);
-            background: rgba(0, 0, 0, 0.9);
-            border: 3px solid #FFD700;
-            border-radius: 15px;
-            padding: 15px 25px;
-            color: #fff;
-            font-size: 18px;
-            font-weight: bold;
-            z-index: 1000;
-            display: flex;
-            gap: 20px;
-        }
-
-        .toggle-btn {
-            display: flex;
-            align-items: center;
-            gap: 10px;
-            padding: 10px 20px;
-            background: rgba(255, 255, 255, 0.1);
-            border: 2px solid #666;
-            border-radius: 10px;
-            cursor: pointer;
-            transition: all 0.3s;
-            user-select: none;
-        }
-
-        .toggle-btn:hover {
-            background: rgba(255, 255, 255, 0.2);
-        }
-
-        .toggle-btn.active {
-            background: rgba(0, 255, 136, 0.2);
-            border-color: #00ff88;
-            color: #00ff88;
-        }
-
-        .toggle-btn .icon {
-            font-size: 24px;
-        }
-
-        .toggle-btn .label {
-            font-size: 16px;
-        }
-
         #waiting-message {
             position: absolute;
             top: 50%;
@@ -407,11 +407,23 @@
     <div id="bouncing-container">
         <div id="waiting-message">Esperando... 👆</div>
         
-        <!-- Animación de nuevo líder -->
+        <!-- Animación de nuevo líder (dentro del contenedor) -->
         <div id="new-leader-animation">
             <img class="leader-photo" id="leader-photo" src="" alt="Nuevo líder">
             <div class="leader-text">👑 ¡NUEVO LÍDER! 👑</div>
             <div class="leader-name" id="leader-name"></div>
+        </div>
+    </div>
+
+    <!-- ✅ Botones de toggle FUERA del contenedor, a la derecha -->
+    <div id="controls-toggles">
+        <div class="toggle-btn active" id="toggleBalls" onclick="toggleBalls()">
+            <span class="icon">⚽</span>
+            <span class="label">Pelotitas</span>
+        </div>
+        <div class="toggle-btn active" id="toggleAnimation" onclick="toggleAnimation()">
+            <span class="icon">🎉</span>
+            <span class="label">Animación</span>
         </div>
     </div>
 
@@ -422,18 +434,6 @@
             <input type="range" id="ballSizeSlider" min="10" max="200" value="50">
         </label>
         <span id="ballSizeValue">50</span>
-    </div>
-
-    <!-- ✅ NUEVO: Controles central (toggles) -->
-    <div id="controls-center">
-        <div class="toggle-btn active" id="toggleBalls" onclick="toggleBalls()">
-            <span class="icon">⚽</span>
-            <span class="label">Pelotitas</span>
-        </div>
-        <div class="toggle-btn active" id="toggleAnimation" onclick="toggleAnimation()">
-            <span class="icon">🎉</span>
-            <span class="label">Animación</span>
-        </div>
     </div>
 
     <!-- Controles derecho: Ancho y alto del contenedor -->
@@ -476,29 +476,15 @@
         let containerHeight = 895;
         let previousLeader = null;
         let animationTimeout = null;
-        
-        // ✅ Estado de los toggles
         let ballsVisible = true;
         let animationEnabled = true;
 
         // Cargar preferencias guardadas
-        const savedBallsVisible = localStorage.getItem('topTapTap_ballsVisible');
-        const savedAnimationEnabled = localStorage.getItem('topTapTap_animationEnabled');
-        
-        if (savedBallsVisible !== null) {
-            ballsVisible = savedBallsVisible === 'true';
-        }
-        if (savedAnimationEnabled !== null) {
-            animationEnabled = savedAnimationEnabled === 'true';
-        }
-
-        // Aplicar estado inicial
-        updateToggleButtons();
-        applyBallsVisibility();
-
         const savedBallSize = localStorage.getItem('topTapTap_ballSize');
         const savedWidth = localStorage.getItem('topTapTap_containerWidth');
         const savedHeight = localStorage.getItem('topTapTap_containerHeight');
+        const savedBallsVisible = localStorage.getItem('topTapTap_ballsVisible');
+        const savedAnimationEnabled = localStorage.getItem('topTapTap_animationEnabled');
 
         if (savedBallSize) {
             ballSize = parseInt(savedBallSize);
@@ -515,9 +501,13 @@
             containerHeightSlider.value = containerHeight;
             heightValue.textContent = containerHeight;
         }
+        if (savedBallsVisible !== null) ballsVisible = savedBallsVisible === 'true';
+        if (savedAnimationEnabled !== null) animationEnabled = savedAnimationEnabled === 'true';
 
         container.style.width = containerWidth + 'px';
         container.style.height = containerHeight + 'px';
+        updateToggleButtons();
+        applyBallsVisibility();
 
         ballSizeSlider.addEventListener('input', function() {
             ballSize = parseInt(this.value);
@@ -542,7 +532,6 @@
             repositionBalls();
         });
 
-        // ✅ Funciones de toggle
         function toggleBalls() {
             ballsVisible = !ballsVisible;
             localStorage.setItem('topTapTap_ballsVisible', ballsVisible);
@@ -557,31 +546,14 @@
         }
 
         function updateToggleButtons() {
-            if (ballsVisible) {
-                toggleBallsBtn.classList.add('active');
-            } else {
-                toggleBallsBtn.classList.remove('active');
-            }
-            
-            if (animationEnabled) {
-                toggleAnimationBtn.classList.add('active');
-            } else {
-                toggleAnimationBtn.classList.remove('active');
-            }
+            toggleBallsBtn.classList.toggle('active', ballsVisible);
+            toggleAnimationBtn.classList.toggle('active', animationEnabled);
         }
 
         function applyBallsVisibility() {
-            // Mostrar/ocultar todas las pelotitas
             Object.values(ballsMap).forEach(ball => {
                 ball.element.style.display = ballsVisible ? 'flex' : 'none';
             });
-            
-            // Mostrar/ocultar el contenedor completo si no hay pelotitas
-            if (!ballsVisible) {
-                container.style.opacity = '0.3';
-            } else {
-                container.style.opacity = '1';
-            }
         }
 
         function updateBallSizes() {
@@ -632,10 +604,7 @@
             ball.style.left = Math.random() * (containerWidth - ballSize) + 'px';
             ball.style.top = Math.random() * (containerHeight - ballSize) + 'px';
             
-            // Aplicar visibilidad actual
-            if (!ballsVisible) {
-                ball.style.display = 'none';
-            }
+            if (!ballsVisible) ball.style.display = 'none';
 
             container.appendChild(ball);
 
@@ -672,13 +641,10 @@
         }
 
         function showNewLeaderAnimation(user) {
-            // ✅ Solo mostrar si la animación está activada
             if (!animationEnabled) return;
-            
             leaderPhoto.src = user.avatar || 'https://via.placeholder.com/200';
             leaderName.textContent = user.nickname;
             newLeaderAnimation.classList.add('active');
-            
             if (animationTimeout) clearTimeout(animationTimeout);
             animationTimeout = setTimeout(() => {
                 newLeaderAnimation.classList.remove('active');
@@ -695,7 +661,6 @@
                     const position = index + 1;
                     const item = document.createElement('div');
                     item.className = `ranking-item position-${position <= 3 ? position : 'other'}`;
-                    
                     item.innerHTML = `
                         <div class="position">#${position}</div>
                         <img src="${user.avatar || 'https://via.placeholder.com/60'}" alt="${user.nickname}">
@@ -708,9 +673,7 @@
                 });
 
                 if (data.length > 0 && data[0].uniqueId !== previousLeader) {
-                    if (previousLeader !== null) {
-                        showNewLeaderAnimation(data[0]);
-                    }
+                    if (previousLeader !== null) showNewLeaderAnimation(data[0]);
                     previousLeader = data[0].uniqueId;
                 }
             }
