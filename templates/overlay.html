@@ -21,7 +21,7 @@
             top: 50px;
             left: 50px;
             width: 380px;
-            background: rgba(0, 0, 0, 0.85);
+            background: #000000;
             border: 3px solid #FFD700;
             border-radius: 20px;
             padding: 20px;
@@ -205,7 +205,7 @@
             pointer-events: none;
         }
 
-        /* 🎉 Animación de nuevo líder - AHORA DENTRO del contenedor */
+        /* Animación de nuevo líder */
         #new-leader-animation {
             position: absolute;
             top: 50%;
@@ -265,7 +265,7 @@
             position: fixed;
             bottom: 30px;
             left: 30px;
-            background: rgba(0, 0, 0, 0.8);
+            background: rgba(0, 0, 0, 0.9);
             border: 3px solid #FFD700;
             border-radius: 15px;
             padding: 15px 25px;
@@ -298,7 +298,7 @@
             position: fixed;
             bottom: 30px;
             right: 30px;
-            background: rgba(0, 0, 0, 0.8);
+            background: rgba(0, 0, 0, 0.9);
             border: 3px solid #FFD700;
             border-radius: 15px;
             padding: 15px 25px;
@@ -332,6 +332,55 @@
             color: #FFD700;
         }
 
+        /* ✅ NUEVO: Panel de controles central (toggles) */
+        #controls-center {
+            position: fixed;
+            bottom: 30px;
+            left: 50%;
+            transform: translateX(-50%);
+            background: rgba(0, 0, 0, 0.9);
+            border: 3px solid #FFD700;
+            border-radius: 15px;
+            padding: 15px 25px;
+            color: #fff;
+            font-size: 18px;
+            font-weight: bold;
+            z-index: 1000;
+            display: flex;
+            gap: 20px;
+        }
+
+        .toggle-btn {
+            display: flex;
+            align-items: center;
+            gap: 10px;
+            padding: 10px 20px;
+            background: rgba(255, 255, 255, 0.1);
+            border: 2px solid #666;
+            border-radius: 10px;
+            cursor: pointer;
+            transition: all 0.3s;
+            user-select: none;
+        }
+
+        .toggle-btn:hover {
+            background: rgba(255, 255, 255, 0.2);
+        }
+
+        .toggle-btn.active {
+            background: rgba(0, 255, 136, 0.2);
+            border-color: #00ff88;
+            color: #00ff88;
+        }
+
+        .toggle-btn .icon {
+            font-size: 24px;
+        }
+
+        .toggle-btn .label {
+            font-size: 16px;
+        }
+
         #waiting-message {
             position: absolute;
             top: 50%;
@@ -358,7 +407,7 @@
     <div id="bouncing-container">
         <div id="waiting-message">Esperando... 👆</div>
         
-        <!-- ✅ Animación de nuevo líder DENTRO del contenedor -->
+        <!-- Animación de nuevo líder -->
         <div id="new-leader-animation">
             <img class="leader-photo" id="leader-photo" src="" alt="Nuevo líder">
             <div class="leader-text">👑 ¡NUEVO LÍDER! 👑</div>
@@ -366,7 +415,7 @@
         </div>
     </div>
 
-    <!-- Controles -->
+    <!-- Controles izquierdo: Tamaño de pelotitas -->
     <div id="controls-left">
         <label>
             ⚙️ Tamaño pelotas:
@@ -375,6 +424,19 @@
         <span id="ballSizeValue">50</span>
     </div>
 
+    <!-- ✅ NUEVO: Controles central (toggles) -->
+    <div id="controls-center">
+        <div class="toggle-btn active" id="toggleBalls" onclick="toggleBalls()">
+            <span class="icon">⚽</span>
+            <span class="label">Pelotitas</span>
+        </div>
+        <div class="toggle-btn active" id="toggleAnimation" onclick="toggleAnimation()">
+            <span class="icon">🎉</span>
+            <span class="label">Animación</span>
+        </div>
+    </div>
+
+    <!-- Controles derecho: Ancho y alto del contenedor -->
     <div id="controls-right">
         <div class="control-row">
             <label>↔️ Ancho:</label>
@@ -405,13 +467,34 @@
         const widthValue = document.getElementById('widthValue');
         const heightValue = document.getElementById('heightValue');
 
-        // ✅ Mapa de pelotitas por uniqueId (para no recrearlas)
+        const toggleBallsBtn = document.getElementById('toggleBalls');
+        const toggleAnimationBtn = document.getElementById('toggleAnimation');
+
         let ballsMap = {};
         let ballSize = 50;
         let containerWidth = 540;
         let containerHeight = 895;
         let previousLeader = null;
         let animationTimeout = null;
+        
+        // ✅ Estado de los toggles
+        let ballsVisible = true;
+        let animationEnabled = true;
+
+        // Cargar preferencias guardadas
+        const savedBallsVisible = localStorage.getItem('topTapTap_ballsVisible');
+        const savedAnimationEnabled = localStorage.getItem('topTapTap_animationEnabled');
+        
+        if (savedBallsVisible !== null) {
+            ballsVisible = savedBallsVisible === 'true';
+        }
+        if (savedAnimationEnabled !== null) {
+            animationEnabled = savedAnimationEnabled === 'true';
+        }
+
+        // Aplicar estado inicial
+        updateToggleButtons();
+        applyBallsVisibility();
 
         const savedBallSize = localStorage.getItem('topTapTap_ballSize');
         const savedWidth = localStorage.getItem('topTapTap_containerWidth');
@@ -459,6 +542,48 @@
             repositionBalls();
         });
 
+        // ✅ Funciones de toggle
+        function toggleBalls() {
+            ballsVisible = !ballsVisible;
+            localStorage.setItem('topTapTap_ballsVisible', ballsVisible);
+            updateToggleButtons();
+            applyBallsVisibility();
+        }
+
+        function toggleAnimation() {
+            animationEnabled = !animationEnabled;
+            localStorage.setItem('topTapTap_animationEnabled', animationEnabled);
+            updateToggleButtons();
+        }
+
+        function updateToggleButtons() {
+            if (ballsVisible) {
+                toggleBallsBtn.classList.add('active');
+            } else {
+                toggleBallsBtn.classList.remove('active');
+            }
+            
+            if (animationEnabled) {
+                toggleAnimationBtn.classList.add('active');
+            } else {
+                toggleAnimationBtn.classList.remove('active');
+            }
+        }
+
+        function applyBallsVisibility() {
+            // Mostrar/ocultar todas las pelotitas
+            Object.values(ballsMap).forEach(ball => {
+                ball.element.style.display = ballsVisible ? 'flex' : 'none';
+            });
+            
+            // Mostrar/ocultar el contenedor completo si no hay pelotitas
+            if (!ballsVisible) {
+                container.style.opacity = '0.3';
+            } else {
+                container.style.opacity = '1';
+            }
+        }
+
         function updateBallSizes() {
             Object.values(ballsMap).forEach(ball => {
                 ball.element.style.width = ballSize + 'px';
@@ -504,10 +629,13 @@
 
             ball.style.width = ballSize + 'px';
             ball.style.height = ballSize + 'px';
-            
-            // ✅ Posición inicial aleatoria solo si es nueva
             ball.style.left = Math.random() * (containerWidth - ballSize) + 'px';
             ball.style.top = Math.random() * (containerHeight - ballSize) + 'px';
+            
+            // Aplicar visibilidad actual
+            if (!ballsVisible) {
+                ball.style.display = 'none';
+            }
 
             container.appendChild(ball);
 
@@ -515,7 +643,6 @@
                 element: ball,
                 x: parseFloat(ball.style.left),
                 y: parseFloat(ball.style.top),
-                // ✅ Velocidad más lenta: de 4 a 1.5
                 vx: (Math.random() - 0.5) * 1.5,
                 vy: (Math.random() - 0.5) * 1.5,
                 user: user,
@@ -545,6 +672,9 @@
         }
 
         function showNewLeaderAnimation(user) {
+            // ✅ Solo mostrar si la animación está activada
+            if (!animationEnabled) return;
+            
             leaderPhoto.src = user.avatar || 'https://via.placeholder.com/200';
             leaderName.textContent = user.nickname;
             newLeaderAnimation.classList.add('active');
@@ -556,7 +686,6 @@
         }
 
         socket.on('ranking', (data) => {
-            // Actualizar lista de ranking
             rankingList.innerHTML = '';
             
             if (data.length === 0) {
@@ -578,7 +707,6 @@
                     rankingList.appendChild(item);
                 });
 
-                // ✅ Verificar si hay nuevo líder
                 if (data.length > 0 && data[0].uniqueId !== previousLeader) {
                     if (previousLeader !== null) {
                         showNewLeaderAnimation(data[0]);
@@ -587,13 +715,11 @@
                 }
             }
 
-            // ✅ ACTUALIZAR pelotitas SIN borrarlas (mantienen posición)
             waitingMessage.style.display = 'none';
             
             const top3 = data.slice(0, 3);
             const currentIds = new Set(top3.map(u => u.uniqueId));
             
-            // 1. Eliminar solo las pelotitas que ya no están en el top 3
             Object.keys(ballsMap).forEach(uid => {
                 if (!currentIds.has(uid)) {
                     ballsMap[uid].element.remove();
@@ -601,30 +727,24 @@
                 }
             });
             
-            // 2. Actualizar o crear pelotitas del top 3
             top3.forEach((user, index) => {
                 const newPosition = index + 1;
                 const uid = user.uniqueId;
                 
                 if (ballsMap[uid]) {
-                    // ✅ Ya existe: solo actualizar datos (NO posición ni velocidad)
                     const ball = ballsMap[uid];
                     ball.position = newPosition;
                     ball.user = user;
                     
-                    // Actualizar imagen si cambió
                     const img = ball.element.querySelector('img');
                     if (img && user.avatar) img.src = user.avatar;
                     
-                    // Actualizar etiqueta de posición
                     const posLabel = ball.element.querySelector('.position');
                     if (posLabel) posLabel.textContent = '#' + newPosition;
                     
-                    // Actualizar nombre
                     const nickLabel = ball.element.querySelector('.nickname');
                     if (nickLabel) nickLabel.textContent = user.nickname;
                     
-                    // Manejar corona: agregar si es #1, quitar si no
                     let crown = ball.element.querySelector('.crown');
                     if (newPosition === 1 && !crown) {
                         crown = document.createElement('div');
@@ -635,13 +755,13 @@
                         crown.remove();
                     }
                 } else {
-                    // ✅ No existe: crear nueva pelotita
                     const ball = createBallElement(user, newPosition);
                     ballsMap[uid] = ball;
                 }
             });
             
             updateBallSizes();
+            applyBallsVisibility();
         });
 
         updateBalls();
